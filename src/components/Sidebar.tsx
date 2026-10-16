@@ -18,7 +18,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
-        Dissobel EPIs
+        SafeGuard EPI
       </div>
       <nav className="sidebar-nav">
         {navItems.map((item) => {
