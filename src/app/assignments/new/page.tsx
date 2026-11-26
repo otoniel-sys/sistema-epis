@@ -5,7 +5,9 @@ import prisma from '@/lib/prisma'
 
 export const revalidate = 0;
 
-export default async function NewAssignmentPage() {
+export default async function NewAssignmentPage({ searchParams }: { searchParams: Promise<{ employee?: string }> }) {
+  const { employee: preselectedEmployee = '' } = await searchParams
+
   const employees = await prisma.employee.findMany({ 
     where: { isActive: true },
     orderBy: { name: 'asc' } 
@@ -40,7 +42,7 @@ export default async function NewAssignmentPage() {
         <form action={createAssignment} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div className="form-group">
             <label htmlFor="employeeId">Colaborador</label>
-            <select id="employeeId" name="employeeId" required>
+            <select id="employeeId" name="employeeId" required defaultValue={employees.some(e => e.id === preselectedEmployee) ? preselectedEmployee : ''}>
               <option value="">Selecione um colaborador...</option>
               {employees.map(emp => (
                 <option key={emp.id} value={emp.id}>{emp.name} - {emp.role}</option>

@@ -1,19 +1,10 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import {
-  AlertTriangle,
-  Clock,
-  CheckCircle2,
-  Calendar,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  ChevronRight,
-  Filter
-} from 'lucide-react'
 import Link from 'next/link'
-import { ReturnAssignmentModal } from './ReturnAssignmentModal'
+import { Search, Printer, ShieldCheck, PackageX, PackagePlus } from 'lucide-react'
+import { AssignmentActions } from './AssignmentActions'
+import { daysUntil } from '@/lib/format'
 
 export interface ExpiringAssignment {
   id: string
@@ -39,427 +30,215 @@ export interface ExpiringAssignment {
 
 interface ExpirationAlertsCardProps {
   assignments: ExpiringAssignment[]
+  /** Momento de referência calculado no servidor (evita divergência servidor/cliente). */
+  nowTimestamp: number
 }
 
-type PeriodFilter = 'expired' | '30d' | '60d' | '90d' | 'all'
+type Bucket = 'expired' | 'week' | 'month' | 'quarter' | 'all'
 
-export function ExpirationAlertsCard({ assignments }: ExpirationAlertsCardProps) {
-  const [filter, setFilter] = useState<PeriodFilter>('30d')
+const BUCKETS: { key: Bucket; label: string; tone: string; empty: string }[] = [
+  { key: 'expired', label: 'Vencidos', tone: 'bad', empty: 'Nenhum EPI vencido em uso.' },
+  { key: 'week', label: 'Até 7 dias', tone: 'orange', empty: 'Nada vence nos próximos 7 dias.' },
+  { key: 'month', label: '8 a 30 dias', tone: 'warn', empty: 'Nada vence entre 8 e 30 dias.' },
+  { key: 'quarter', label: '31 a 90 dias', tone: 'neutral', empty: 'Nada vence entre 31 e 90 dias.' },
+  { key: 'all', label: 'Todos em uso', tone: 'neutral', empty: 'Nenhum EPI em uso.' },
+]
+
+function bucketOf(days: number, isExpired: boolean): Exclude<Bucket, 'all'> | 'later' {
+  if (isExpired) return 'expired'
+  if (days <= 7) return 'week'
+  if (days <= 30) return 'month'
+  if (days <= 90) return 'quarter'
+  return 'later'
+}
+
+function countdownText(days: number, isExpired: boolean): string {
+  if (isExpired && days >= 0) return 'Venceu hoje'
+  if (days < -1) return `Vencido há ${Math.abs(days)} dias`
+  if (days === -1) return 'Venceu ontem'
+  if (days === 0) return 'Vence hoje'
+  if (days === 1) return 'Vence amanhã'
+  return `Faltam ${days} dias`
+}
+
+export function ExpirationAlertsCard({ assignments, nowTimestamp }: ExpirationAlertsCardProps) {
+  const enriched = useMemo(() =>
+    assignments
+      .map(a => {
+        const days = daysUntil(a.expirationTimestamp, nowTimestamp)
+        const isExpired = a.expirationTimestamp < nowTimestamp
+        return { ...a, days, isExpired, bucket: bucketOf(days, isExpired) }
+      })
+      .sort((a, b) => a.expirationTimestamp - b.expirationTimestamp),
+    [assignments, nowTimestamp]
+  )
+
+  const counts = useMemo(() => {
+    const c: Record<Bucket, number> = { expired: 0, week: 0, month: 0, quarter: 0, all: enriched.length }
+    enriched.forEach(a => { if (a.bucket !== 'later') c[a.bucket]++ })
+    return c
+  }, [enriched])
+
+  const [bucket, setBucket] = useState<Bucket>(() =>
+    counts.expired > 0 ? 'expired' : counts.week > 0 ? 'week' : counts.month > 0 ? 'month' : 'quarter'
+  )
   const [searchTerm, setSearchTerm] = useState('')
 
-  const now = useMemo(() => new Date(), [])
-  const nowTimestamp = now.getTime()
-
-  // Calculate categorized groups
-  const { expired, in30Days, in60Days, in90Days, nextUpcoming } = useMemo(() => {
-    const expiredArr: ExpiringAssignment[] = []
-    const in30Arr: ExpiringAssignment[] = []
-    const in60Arr: ExpiringAssignment[] = []
-    const in90Arr: ExpiringAssignment[] = []
-
-    const ts30 = nowTimestamp + 30 * 24 * 60 * 60 * 1000
-    const ts60 = nowTimestamp + 60 * 24 * 60 * 60 * 1000
-    const ts90 = nowTimestamp + 90 * 24 * 60 * 60 * 1000
-
-    assignments.forEach((a) => {
-      const isPast = a.expirationTimestamp < nowTimestamp
-      if (isPast) {
-        expiredArr.push(a)
-      } else {
-        if (a.expirationTimestamp <= ts30) in30Arr.push(a)
-        if (a.expirationTimestamp <= ts60) in60Arr.push(a)
-        if (a.expirationTimestamp <= ts90) in90Arr.push(a)
-      }
-    })
-
-    // Sort by nearest expiration first
-    const sortedActive = [...assignments]
-      .filter(a => a.expirationTimestamp >= nowTimestamp)
-      .sort((a, b) => a.expirationTimestamp - b.expirationTimestamp)
-
-    return {
-      expired: expiredArr.sort((a, b) => a.expirationTimestamp - b.expirationTimestamp),
-      in30Days: in30Arr.sort((a, b) => a.expirationTimestamp - b.expirationTimestamp),
-      in60Days: in60Arr.sort((a, b) => a.expirationTimestamp - b.expirationTimestamp),
-      in90Days: in90Arr.sort((a, b) => a.expirationTimestamp - b.expirationTimestamp),
-      nextUpcoming: sortedActive[0] || null
-    }
-  }, [assignments, nowTimestamp])
-
-  // Filter current list based on active tab
-  const currentList = useMemo(() => {
-    let list: ExpiringAssignment[] = []
-
-    if (filter === 'expired') list = expired
-    else if (filter === '30d') list = in30Days
-    else if (filter === '60d') list = in60Days
-    else if (filter === '90d') list = in90Days
-    else list = assignments
-
-    if (!searchTerm.trim()) return list
-
-    const term = searchTerm.toLowerCase()
-    return list.filter((a) =>
+  const list = useMemo(() => {
+    const base = bucket === 'all' ? enriched : enriched.filter(a => a.bucket === bucket)
+    const term = searchTerm.trim().toLowerCase()
+    if (!term) return base
+    return base.filter(a =>
       a.employee.name.toLowerCase().includes(term) ||
       a.employee.department.toLowerCase().includes(term) ||
       a.equipment.description.toLowerCase().includes(term) ||
-      (a.equipment.ca && a.equipment.ca.toLowerCase().includes(term))
+      (a.equipment.ca ?? '').toLowerCase().includes(term)
     )
-  }, [filter, expired, in30Days, in60Days, in90Days, assignments, searchTerm])
+  }, [bucket, enriched, searchTerm])
 
-  const formatDaysRemaining = (expTimestamp: number) => {
-    const diffMs = expTimestamp - nowTimestamp
-    const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
+  // Trocas previstas (vencidos + próximos 30 dias) comparadas ao estoque atual
+  const restock = useMemo(() => {
+    const map = new Map<string, { id: string; description: string; needed: number; stock: number }>()
+    enriched.forEach(a => {
+      if (a.days > 30) return
+      const item = map.get(a.equipment.id) ?? { id: a.equipment.id, description: a.equipment.description, needed: 0, stock: a.equipment.currentStock }
+      item.needed++
+      map.set(a.equipment.id, item)
+    })
+    return Array.from(map.values())
+      .filter(i => i.needed > i.stock)
+      .sort((a, b) => (b.needed - b.stock) - (a.needed - a.stock))
+  }, [enriched])
 
-    if (diffDays < 0) {
-      const pastDays = Math.abs(diffDays)
-      return {
-        text: pastDays === 1 ? 'Vencido ontem' : `Vencido há ${pastDays} dias`,
-        urgency: 'expired'
-      }
-    }
-    if (diffDays === 0) {
-      return { text: 'Vence hoje!', urgency: 'critical' }
-    }
-    if (diffDays <= 15) {
-      return { text: `Vence em ${diffDays} dias`, urgency: 'critical' }
-    }
-    if (diffDays <= 30) {
-      return { text: `Vence em ${diffDays} dias`, urgency: 'warning' }
-    }
-    return { text: `Vence em ${diffDays} dias`, urgency: 'normal' }
-  }
+  const nextUpcoming = enriched.find(a => !a.isExpired)
+  const activeBucket = BUCKETS.find(b => b.key === bucket)!
 
   return (
-    <section
-      style={{
-        background: 'var(--plane)',
-        border: 'var(--bw) solid var(--stroke)',
-        borderRadius: 'var(--radius)',
-        boxShadow: 'var(--shadow)',
-        padding: '22px 24px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px'
-      }}
-    >
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+    <section className="alerts" id="alertas" aria-labelledby="alerts-title">
+      <header className="alerts-head">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <b style={{ fontSize: '15px', fontWeight: 700, color: 'var(--ink)' }}>
-              Alertas de Vencimento de EPIs
-            </b>
-            {expired.length > 0 && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  padding: '2px 8px',
-                  borderRadius: '9999px',
-                  background: 'var(--bad-bg)',
-                  color: 'var(--bad)',
-                  border: '1px solid rgba(251, 113, 133, 0.3)'
-                }}
-              >
-                {expired.length} {expired.length === 1 ? 'EPI Vencido' : 'EPIs Vencidos'}
-              </span>
-            )}
-          </div>
-          <p style={{ fontSize: '12.5px', color: 'var(--muted)', marginTop: '2px' }}>
-            Acompanhamento preventivo da vida útil de EPIs em posse dos colaboradores
-          </p>
+          <h2 id="alerts-title">Vencimentos de EPIs</h2>
+          <p>Prazos dos EPIs em posse dos colaboradores. Descarte os vencidos e registre a troca no mesmo passo.</p>
         </div>
-
-        {/* Search inside alerts */}
-        <div style={{ position: 'relative', width: '220px' }}>
-          <input
-            type="text"
-            placeholder="Filtrar colaborador ou EPI..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '6px 10px 6px 28px',
-              fontSize: '12px',
-              borderRadius: '8px',
-              border: '1px solid var(--stroke)',
-              background: 'var(--plane-2)',
-              color: 'var(--ink)'
-            }}
-          />
-          <Search size={14} style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
-        </div>
-      </div>
-
-      {/* Filter Tabs */}
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid var(--stroke)', paddingBottom: '10px' }}>
-        {expired.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setFilter('expired')}
-            style={{
-              padding: '6px 12px',
-              borderRadius: '8px',
-              fontSize: '12px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              background: filter === 'expired' ? 'var(--bad-bg)' : 'transparent',
-              color: filter === 'expired' ? 'var(--bad)' : 'var(--muted)',
-              border: filter === 'expired' ? '1px solid rgba(251, 113, 133, 0.4)' : '1px solid transparent'
-            }}
-          >
-            <ShieldAlert size={14} /> Vencidos ({expired.length})
+        <div className="alerts-tools no-print">
+          <label className="search-field">
+            <Search size={15} aria-hidden />
+            <input
+              type="search"
+              placeholder="Colaborador, setor ou EPI"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              aria-label="Filtrar alertas"
+            />
+          </label>
+          <button type="button" className="btn-secondary" onClick={() => window.print()} title="Imprimir a lista para conferência em campo">
+            <Printer size={16} /> Imprimir lista
           </button>
-        )}
+        </div>
+      </header>
 
-        <button
-          type="button"
-          onClick={() => setFilter('30d')}
-          style={{
-            padding: '6px 12px',
-            borderRadius: '8px',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: filter === '30d' ? 'var(--warn-bg)' : 'transparent',
-            color: filter === '30d' ? 'var(--warn)' : 'var(--muted)',
-            border: filter === '30d' ? '1px solid rgba(251, 191, 36, 0.4)' : '1px solid transparent'
-          }}
-        >
-          <Clock size={14} /> Próximos 30 dias ({in30Days.length})
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setFilter('60d')}
-          style={{
-            padding: '6px 12px',
-            borderRadius: '8px',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            background: filter === '60d' ? 'rgba(255,255,255,0.08)' : 'transparent',
-            color: filter === '60d' ? 'var(--ink)' : 'var(--muted)',
-            border: filter === '60d' ? '1px solid var(--stroke)' : '1px solid transparent'
-          }}
-        >
-          Próximos 60 dias ({in60Days.length})
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setFilter('90d')}
-          style={{
-            padding: '6px 12px',
-            borderRadius: '8px',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            background: filter === '90d' ? 'rgba(255,255,255,0.08)' : 'transparent',
-            color: filter === '90d' ? 'var(--ink)' : 'var(--muted)',
-            border: filter === '90d' ? '1px solid var(--stroke)' : '1px solid transparent'
-          }}
-        >
-          Próximos 90 dias ({in90Days.length})
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setFilter('all')}
-          style={{
-            padding: '6px 12px',
-            borderRadius: '8px',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            background: filter === 'all' ? 'rgba(255,255,255,0.08)' : 'transparent',
-            color: filter === 'all' ? 'var(--ink)' : 'var(--muted)',
-            border: filter === 'all' ? '1px solid var(--stroke)' : '1px solid transparent'
-          }}
-        >
-          Todos os Ativos ({assignments.length})
-        </button>
+      <div className="bucket-strip no-print" role="tablist" aria-label="Período de vencimento">
+        {BUCKETS.map(b => (
+          <button
+            key={b.key}
+            type="button"
+            role="tab"
+            aria-selected={bucket === b.key}
+            className={`bucket tone-${b.tone} ${b.key === 'expired' && counts.expired > 0 ? 'has-hazard' : ''}`}
+            onClick={() => setBucket(b.key)}
+          >
+            <b>{counts[b.key]}</b>
+            <span>{b.label}</span>
+          </button>
+        ))}
       </div>
 
-      {/* Main Content Area */}
-      {currentList.length === 0 ? (
-        <div
-          style={{
-            padding: '2rem 1.5rem',
-            textAlign: 'center',
-            background: 'var(--plane-2)',
-            borderRadius: '12px',
-            border: '1px dashed var(--stroke)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '10px'
-          }}
-        >
-          <div
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '50%',
-              background: 'rgba(52, 211, 153, 0.12)',
-              color: 'var(--good)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}
-          >
-            <ShieldCheck size={24} />
+      {restock.length > 0 && (
+        <div className="restock">
+          <div className="restock-head">
+            <PackagePlus size={18} aria-hidden />
+            <div>
+              <strong>Estoque insuficiente para as trocas dos próximos 30 dias</strong>
+              <span>Inclui os vencidos. Compre antes para não deixar ninguém sem EPI.</span>
+            </div>
           </div>
+          <ul>
+            {restock.map(i => (
+              <li key={i.id}>
+                <Link href={`/inventory/${i.id}`} className="link">{i.description}</Link>
+                <span className="restock-math">
+                  {i.needed} {i.needed === 1 ? 'troca' : 'trocas'} · {i.stock} em estoque · <b>faltam {i.needed - i.stock}</b>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
-          <div>
-            <strong style={{ fontSize: '14px', color: 'var(--ink)' }}>
-              {filter === 'expired'
-                ? 'Nenhum EPI vencido no momento!'
-                : filter === '30d'
-                ? 'Nenhum EPI vencendo nos próximos 30 dias!'
-                : filter === '60d'
-                ? 'Nenhum EPI vencendo nos próximos 60 dias!'
-                : 'Nenhum EPI encontrado para este período.'}
-            </strong>
-
-            {nextUpcoming && filter !== 'all' && (
-              <p style={{ fontSize: '13px', color: 'var(--muted)', marginTop: '4px', maxWidth: '520px' }}>
-                Todos os colaboradores estão com EPIs dentro do prazo regular.
-                O próximo vencimento previsto no sistema é em{' '}
-                <strong style={{ color: 'var(--ink)' }}>{nextUpcoming.expirationDate}</strong>{' '}
-                para <strong style={{ color: 'var(--ink)' }}>{nextUpcoming.employee.name}</strong> ({nextUpcoming.equipment.description}).
-              </p>
-            )}
-          </div>
-
-          {nextUpcoming && filter === '30d' && (
-            <button
-              type="button"
-              onClick={() => setFilter('90d')}
-              className="btn-secondary"
-              style={{
-                marginTop: '6px',
-                fontSize: '12px',
-                padding: '6px 14px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                color: 'var(--acc)'
-              }}
-            >
-              Ver próximos vencimentos (90 dias) <ChevronRight size={14} />
-            </button>
+      {list.length === 0 ? (
+        <div className="empty-state">
+          <ShieldCheck size={26} aria-hidden />
+          <strong>{searchTerm ? 'Nenhum resultado para essa busca.' : activeBucket.empty}</strong>
+          {!searchTerm && nextUpcoming && bucket !== 'all' && (
+            <p>
+              Próximo vencimento: <b>{nextUpcoming.expirationDate}</b>, {nextUpcoming.equipment.description} de{' '}
+              <Link href={`/employees/${nextUpcoming.employee.id}`} className="link">{nextUpcoming.employee.name}</Link>.
+            </p>
           )}
         </div>
       ) : (
-        <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: '380px' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead style={{ position: 'sticky', top: 0, background: 'var(--plane)', zIndex: 2 }}>
+        <div className="alerts-table">
+          <table>
+            <thead>
               <tr>
-                <th style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em', padding: '10px 8px', borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                  Status / Prazo
-                </th>
-                <th style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em', padding: '10px 8px', borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                  Colaborador
-                </th>
-                <th style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em', padding: '10px 8px', borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                  EPI / Descrição
-                </th>
-                <th style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em', padding: '10px 8px', borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                  Entrega
-                </th>
-                <th style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em', padding: '10px 8px', borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                  Data de Vencimento
-                </th>
-                <th style={{ textAlign: 'right', fontSize: '11px', color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em', padding: '10px 8px', borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                  Ações
-                </th>
+                <th>Prazo</th>
+                <th>Colaborador</th>
+                <th>EPI</th>
+                <th>Vencimento</th>
+                <th>Estoque p/ troca</th>
+                <th className="no-print" style={{ textAlign: 'right' }}>Baixa</th>
               </tr>
             </thead>
             <tbody>
-              {currentList.map((a) => {
-                const countdown = formatDaysRemaining(a.expirationTimestamp)
-                const isPast = a.expirationTimestamp < nowTimestamp
-
-                let badgeColor = 'var(--muted)'
-                let badgeBg = 'var(--plane-2)'
-
-                if (countdown.urgency === 'expired') {
-                  badgeColor = 'var(--bad)'
-                  badgeBg = 'var(--bad-bg)'
-                } else if (countdown.urgency === 'critical') {
-                  badgeColor = 'var(--bad)'
-                  badgeBg = 'var(--bad-bg)'
-                } else if (countdown.urgency === 'warning') {
-                  badgeColor = 'var(--warn)'
-                  badgeBg = 'var(--warn-bg)'
-                } else {
-                  badgeColor = 'var(--acc)'
-                  badgeBg = 'rgba(139, 92, 246, 0.12)'
-                }
-
+              {list.map(a => {
+                const isExpired = a.isExpired
                 return (
-                  <tr key={a.id} style={{ borderBottom: 'var(--bw) solid var(--stroke)' }}>
-                    <td style={{ padding: '10px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                      <span
-                        style={{
-                          fontSize: '11.5px',
-                          fontWeight: 700,
-                          padding: '3px 8px',
-                          borderRadius: '6px',
-                          color: badgeColor,
-                          background: badgeBg,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px'
+                  <tr key={a.id} className={`urgency-${a.bucket}`}>
+                    <td className="cell-nowrap">
+                      <span className={`countdown countdown-${a.bucket}`}>{countdownText(a.days, a.isExpired)}</span>
+                    </td>
+                    <td>
+                      <Link href={`/employees/${a.employee.id}`} className="cell-strong link">{a.employee.name}</Link>
+                      <div className="cell-muted">{a.employee.department} · {a.employee.role}</div>
+                    </td>
+                    <td>
+                      <div className="cell-strong">{a.equipment.description}</div>
+                      <div className="cell-muted">
+                        {a.equipment.ca ? `CA ${a.equipment.ca}` : a.equipment.type} · troca a cada {a.equipment.lifespanMonths || 6} meses
+                      </div>
+                    </td>
+                    <td className="cell-nowrap">
+                      <div className="cell-strong">{a.expirationDate}</div>
+                      <div className="cell-muted">entregue {a.assignedDate}</div>
+                    </td>
+                    <td className="cell-nowrap">
+                      {a.equipment.currentStock > 0
+                        ? <span className="stock-ok">{a.equipment.currentStock} un.</span>
+                        : <span className="stock-out"><PackageX size={14} aria-hidden /> Sem estoque</span>}
+                    </td>
+                    <td className="no-print" style={{ textAlign: 'right' }}>
+                      <AssignmentActions
+                        emphasis={isExpired ? 'discard' : undefined}
+                        target={{
+                          id: a.id,
+                          employeeName: a.employee.name,
+                          equipmentDescription: a.equipment.description,
+                          equipmentCa: a.equipment.ca,
+                          currentStock: a.equipment.currentStock,
+                          assignedDate: a.assignedDate,
+                          expirationDate: a.expirationDate,
+                          isExpired,
                         }}
-                      >
-                        {isPast && <AlertTriangle size={12} />}
-                        {countdown.text}
-                      </span>
-                    </td>
-                    <td style={{ padding: '10px 8px', verticalAlign: 'middle' }}>
-                      <Link
-                        href={`/employees/${a.employee.id}`}
-                        style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: '2px' }}
-                      >
-                        {a.employee.name}
-                      </Link>
-                      <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
-                        {a.employee.department} · {a.employee.role}
-                      </div>
-                    </td>
-                    <td style={{ padding: '10px 8px', verticalAlign: 'middle' }}>
-                      <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--ink-2)' }}>
-                        {a.equipment.description}
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                        {a.equipment.ca ? `CA: ${a.equipment.ca}` : a.equipment.type} · Vida útil: {a.equipment.lifespanMonths} meses
-                      </div>
-                    </td>
-                    <td style={{ padding: '10px 8px', verticalAlign: 'middle', fontSize: '12.5px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
-                      {a.assignedDate}
-                    </td>
-                    <td style={{ padding: '10px 8px', verticalAlign: 'middle', fontSize: '13px', fontWeight: 600, color: 'var(--ink)', whiteSpace: 'nowrap' }}>
-                      {a.expirationDate}
-                    </td>
-                    <td style={{ padding: '10px 8px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <ReturnAssignmentModal
-                        assignmentId={a.id}
-                        employeeName={a.employee.name}
-                        equipmentDescription={a.equipment.description}
-                        equipmentCa={a.equipment.ca}
-                        currentStock={a.equipment.currentStock}
-                        assignedDate={a.assignedDate}
-                        buttonLabel="Devolver / Trocar"
-                        buttonSize="sm"
                       />
                     </td>
                   </tr>

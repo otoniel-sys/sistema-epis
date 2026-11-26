@@ -4,6 +4,8 @@ import Link from 'next/link'
 import { ArrowLeft, Save, Trash2 } from 'lucide-react'
 import { updateEquipment, deleteEquipment } from '@/app/actions'
 
+export const revalidate = 0;
+
 export default async function EquipmentProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   
@@ -51,6 +53,7 @@ export default async function EquipmentProfilePage({ params }: { params: Promise
 
       <div className="card" style={{ maxWidth: '800px' }}>
         <form action={updateEquipmentWithId} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <input type="hidden" name="originalStock" value={equipment.currentStock} />
           <div className="grid-2">
             <div className="form-group">
               <label htmlFor="description">Descrição do EPI</label>

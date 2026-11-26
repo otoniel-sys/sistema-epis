@@ -1,30 +1,38 @@
 'use client';
 
+import { useSyncExternalStore } from 'react';
 import ReactECharts from 'echarts-for-react';
 import * as echarts from 'echarts';
+import { getTheme, subscribeTheme, type Theme } from '@/lib/theme';
 
-// Use standard fonts, can be overridden by globals.css
-const FONT = 'Inter, system-ui, sans-serif';
-
-const THEME = {
-  ink2: '#b8bdd4',
-  ink: '#f5f6fb',
-  bg: '#07070e',
-  acc: '#8b5cf6',
-  warn: '#fbbf24',
-  muted: '#7c82a0',
-  track: 'rgba(255,255,255,.09)',
-  stroke: 'rgba(255,255,255,.1)',
-  grid: 'rgba(255,255,255,.06)',
-  plane: 'rgba(255,255,255,.055)',
-  c1: '#8b5cf6',
-  c2: '#22d3ee',
-  c3: '#34d399',
-  c4: '#fbbf24',
-  c5: '#fb7185',
+// Espelham os tokens de globals.css (o canvas do ECharts não lê variáveis CSS).
+const PALETTES: Record<Theme, Record<string, string>> = {
+  dark: {
+    ink2: '#bac3cc', ink: '#eef1f4', bg: '#1c2127', acc: '#f5c400', warn: '#f28c28', muted: '#8a96a3',
+    track: 'rgba(255,255,255,.09)', stroke: 'rgba(255,255,255,.1)', grid: 'rgba(255,255,255,.06)', plane: '#242a31',
+    c1: '#f5c400', c2: '#5aa9e6', c3: '#3dbe77', c4: '#f28c28', c5: '#f0565b',
+  },
+  light: {
+    ink2: '#3e4853', ink: '#1c2127', bg: '#ffffff', acc: '#e0b300', warn: '#c4600c', muted: '#66717d',
+    track: 'rgba(28,33,39,.08)', stroke: 'rgba(28,33,39,.14)', grid: 'rgba(28,33,39,.07)', plane: '#ffffff',
+    c1: '#e0b300', c2: '#2a72b5', c3: '#1d8a50', c4: '#c4600c', c5: '#d23a40',
+  },
 };
 
+// O next/font gera um nome interno para a Barlow; o canvas do ECharts precisa
+// do nome real, então lemos a fonte aplicada ao <body> no navegador.
+function chartFont() {
+  return typeof window !== 'undefined' ? getComputedStyle(document.body).fontFamily : 'system-ui, sans-serif';
+}
+
+/** Paleta do tema ativo; re-renderiza o gráfico quando o usuário troca o tema. */
+function useChartTheme() {
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'dark' as const);
+  return { THEME: PALETTES[theme], FONT: chartFont() };
+}
+
 export function GaugeChart({ percent, label, detail }: { percent: number, label: string, detail: string }) {
+  const { THEME, FONT } = useChartTheme();
   const option = {
     textStyle: { fontFamily: FONT, color: THEME.ink2 },
     tooltip: {
@@ -79,6 +87,7 @@ export function GaugeChart({ percent, label, detail }: { percent: number, label:
 }
 
 export function LineChart({ data, labels }: { data: number[], labels: string[] }) {
+  const { THEME, FONT } = useChartTheme();
   const option = {
     textStyle: { fontFamily: FONT, color: THEME.ink2 },
     grid: { left: 4, right: 16, top: 22, bottom: 4, containLabel: true },
@@ -93,8 +102,8 @@ export function LineChart({ data, labels }: { data: number[], labels: string[] }
         type: 'line',
         lineStyle: { color: THEME.muted, type: 'dashed' }
       },
-      formatter: (params: any) => {
-        let val = params[0].value;
+      formatter: (params: { value: number; axisValue: string }[]) => {
+        const val = params[0].value;
         return `<div style="opacity:.6;font-size:10.5px">${params[0].axisValue}</div>
                 <div style="font-weight:700;font-size:14px;margin:2px 0">${val} entregas</div>`;
       }
@@ -139,6 +148,7 @@ export function LineChart({ data, labels }: { data: number[], labels: string[] }
 }
 
 export function DonutChart({ data, centerText, centerLabel }: { data: {name: string, value: number}[], centerText: string, centerLabel: string }) {
+  const { THEME, FONT } = useChartTheme();
   const colors = [THEME.c1, THEME.c2, THEME.c3, THEME.c4, THEME.c5];
   
   const option = {
@@ -150,7 +160,7 @@ export function DonutChart({ data, centerText, centerLabel }: { data: {name: str
       padding: [9, 12],
       textStyle: { color: THEME.bg, fontSize: 12, fontFamily: FONT },
       extraCssText: 'border-radius:6px',
-      formatter: (p: any) => `<b>${p.name}</b><br>${p.value} unid. · ${p.percent}%`
+      formatter: (p: { name: string; value: number; percent: number }) => `<b>${p.name}</b><br>${p.value} unid. · ${p.percent}%`
     },
     legend: {
       bottom: 0,

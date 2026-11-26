@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma'
 import Link from 'next/link'
-import { ArrowDownToLine, ClipboardCheck, TrendingUp, TrendingDown, Scale, DollarSign, Package } from 'lucide-react'
+import { brDateParts, brMonthRange } from '@/lib/format'
+import { ArrowDownToLine, ClipboardCheck } from 'lucide-react'
 import { MonthPicker } from '@/components/MonthPicker'
 import { ReportViewTabs, EpiSummaryItem, EntryItem, ExitItem } from '@/components/ReportViewTabs'
 
@@ -14,12 +15,14 @@ const MONTH_NAMES = [
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ month?: string, year?: string }> }) {
   const resolvedParams = await searchParams;
   const now = new Date()
-  const month = parseInt(resolvedParams.month || '') || (now.getMonth() + 1)
-  const year = parseInt(resolvedParams.year || '') || now.getFullYear()
+  const nowBR = brDateParts(now)
+  const parsedMonth = parseInt(resolvedParams.month || '')
+  const month = parsedMonth >= 1 && parsedMonth <= 12 ? parsedMonth : nowBR.month + 1
+  const parsedYear = parseInt(resolvedParams.year || '')
+  const year = parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : nowBR.year
 
-  // Intervalo do mês selecionado (UTC)
-  const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0))
-  const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999))
+  // Mês no horário de Brasília (o servidor roda em UTC)
+  const { start: startDate, end: endDate } = brMonthRange(year, month)
 
   const monthName = MONTH_NAMES[month - 1]
 
@@ -157,7 +160,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   // Formatar itens para abas
   const formattedEntries: EntryItem[] = entries.map(e => ({
     id: e.id,
-    date: new Date(e.date).toLocaleDateString('pt-BR'),
+    date: new Date(e.date).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
     equipmentDescription: e.equipment?.description || 'EPI',
     equipmentCa: e.equipment?.ca || null,
     quantity: e.quantity,
@@ -168,16 +171,16 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
   const formattedExits: ExitItem[] = assignments.map(a => ({
     id: a.id,
-    date: new Date(a.assignedDate).toLocaleDateString('pt-BR'),
+    date: new Date(a.assignedDate).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
     equipmentDescription: a.equipment?.description || 'EPI',
     equipmentCa: a.equipment?.ca || null,
     employeeName: a.employee?.name || 'Colaborador',
     employeeRole: a.employee?.role || '',
     employeeDept: a.employee?.department || '',
     unitValue: a.equipment?.unitValue || 0,
-    expirationDate: new Date(a.expirationDate).toLocaleDateString('pt-BR'),
+    expirationDate: new Date(a.expirationDate).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
     status: a.status,
-    returnDate: a.returnDate ? new Date(a.returnDate).toLocaleDateString('pt-BR') : null,
+    returnDate: a.returnDate ? new Date(a.returnDate).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : null,
     returnReason: a.returnReason || null
   }))
 
@@ -371,7 +374,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                 <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--ink-2)' }}>Custo Médio / Entrega</span>
-                <span style={{ padding: '4px 8px', borderRadius: 'var(--radius)', background: 'rgba(139, 92, 246, 0.15)', color: 'var(--acc)', fontSize: '11px', fontWeight: 700 }}>
+                <span style={{ padding: '4px 8px', borderRadius: 'var(--radius)', background: 'rgba(245, 196, 0, 0.15)', color: 'var(--acc)', fontSize: '11px', fontWeight: 700 }}>
                   INDICADOR
                 </span>
               </div>

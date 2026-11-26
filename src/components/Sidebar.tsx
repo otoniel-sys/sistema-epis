@@ -2,39 +2,47 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Package, Users, ClipboardList, ArrowLeftRight } from 'lucide-react'
+import { LayoutDashboard, Package, Users, ClipboardList, ArrowLeftRight, HardHat } from 'lucide-react'
+
+const navItems = [
+  { name: 'Painel', href: '/', icon: LayoutDashboard },
+  { name: 'Entregas e baixas', href: '/assignments', icon: ClipboardList },
+  { name: 'Colaboradores', href: '/employees', icon: Users },
+  { name: 'EPIs e estoque', href: '/inventory', icon: Package },
+  { name: 'Movimentações', href: '/reports', icon: ArrowLeftRight },
+]
 
 export function Sidebar() {
   const pathname = usePathname()
 
-  const navItems = [
-    { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-    { name: 'Movimentações', href: '/reports', icon: ArrowLeftRight },
-    { name: 'EPIs & Estoque', href: '/inventory', icon: Package },
-    { name: 'Colaboradores', href: '/employees', icon: Users },
-    { name: 'Entregas', href: '/assignments', icon: ClipboardList },
-  ]
-
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
-        Dissobel EPIs
+        <span className="brand-mark" aria-hidden><HardHat size={20} /></span>
+        <span className="brand-text">
+          <b>Dissobel</b>
+          <span>Controle de EPIs</span>
+        </span>
       </div>
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" aria-label="Navegação principal">
         {navItems.map((item) => {
-          const isActive = pathname === item.href
+          const isActive = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)
           return (
             <Link
               key={item.href}
               href={item.href}
               className={`nav-link ${isActive ? 'active' : ''}`}
+              aria-current={isActive ? 'page' : undefined}
             >
-              <item.icon size={20} />
+              <item.icon size={19} />
               <span>{item.name}</span>
             </Link>
           )
         })}
       </nav>
+      <div className="sidebar-foot">
+        Desenvolvido por <b>TI Dissobel</b>
+      </div>
     </aside>
   )
 }

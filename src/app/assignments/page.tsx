@@ -1,9 +1,20 @@
 import prisma from '@/lib/prisma'
-import { ClipboardCheck, Search, RotateCcw, CheckCircle2, AlertTriangle, Package, Clock, ShieldCheck } from 'lucide-react'
+import { ClipboardCheck, Search } from 'lucide-react'
 import Link from 'next/link'
-import { ReturnAssignmentModal } from '@/components/ReturnAssignmentModal'
+import type { Prisma } from '@prisma/client'
+import { AssignmentActions } from '@/components/AssignmentActions'
+import { StatusBadge, ClosureInfo } from '@/components/StatusBadge'
+import { formatDate } from '@/lib/format'
 
 export const revalidate = 0;
+
+const FILTERS = [
+  { key: 'ALL', label: 'Todas', hint: 'Todas as entregas registradas', tone: '' },
+  { key: 'ACTIVE', label: 'Em uso', hint: 'Em posse dos colaboradores', tone: 'warn' },
+  { key: 'EXPIRED', label: 'Vencidos em uso', hint: 'Precisam de troca ou descarte', tone: 'bad' },
+  { key: 'RETURNED', label: 'Devolvidos', hint: 'Voltaram ao estoque', tone: 'good' },
+  { key: 'DISCARDED', label: 'Descartados', hint: 'Saíram de uso sem voltar ao estoque', tone: 'muted' },
+] as const
 
 export default async function AssignmentsPage({
   searchParams
@@ -14,8 +25,9 @@ export default async function AssignmentsPage({
   const employeeQ = resolvedParams.employee || '';
   const dateQ = resolvedParams.date || '';
   const statusQ = resolvedParams.status || 'ALL';
+  const now = new Date()
 
-  const where: any = {}
+  const where: Prisma.AssignmentWhereInput = {}
 
   if (employeeQ) {
     where.employee = { name: { contains: employeeQ, mode: 'insensitive' } }
@@ -25,301 +37,143 @@ export default async function AssignmentsPage({
     const parts = dateQ.split('-').map(Number)
     if (parts.length === 3 && parts.every(n => !isNaN(n))) {
       const [year, month, day] = parts
-      const start = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0))
-      const end = new Date(Date.UTC(year, month - 1, day + 1, 3, 59, 59, 999))
+      // Dia inteiro no horário de Brasília (UTC-3)
+      const start = new Date(Date.UTC(year, month - 1, day, 3, 0, 0, 0))
+      const end = new Date(Date.UTC(year, month - 1, day + 1, 2, 59, 59, 999))
       where.assignedDate = { gte: start, lte: end }
     }
   }
 
-  if (statusQ === 'ACTIVE') {
-    where.status = 'ACTIVE'
-  } else if (statusQ === 'RETURNED') {
-    where.status = 'RETURNED'
+  if (statusQ === 'ACTIVE' || statusQ === 'RETURNED' || statusQ === 'DISCARDED') {
+    where.status = statusQ
   } else if (statusQ === 'EXPIRED') {
     where.status = 'ACTIVE'
-    where.expirationDate = { lt: new Date() }
+    where.expirationDate = { lt: now }
   }
 
-  const [assignments, allStats] = await Promise.all([
+  const [assignments, allStats, expiredCount] = await Promise.all([
     prisma.assignment.findMany({
       where,
       orderBy: { assignedDate: 'desc' },
-      include: {
-        employee: true,
-        equipment: true
-      }
+      include: { employee: true, equipment: true }
     }),
-    prisma.assignment.groupBy({
-      by: ['status'],
-      _count: { id: true }
-    })
+    prisma.assignment.groupBy({ by: ['status'], _count: { id: true } }),
+    prisma.assignment.count({ where: { status: 'ACTIVE', expirationDate: { lt: now } } })
   ])
 
-  const totalActive = allStats.find(s => s.status === 'ACTIVE')?._count.id || 0
-  const totalReturned = allStats.find(s => s.status === 'RETURNED')?._count.id || 0
-  const totalAll = totalActive + totalReturned
+  const countOf = (s: string) => allStats.find(x => x.status === s)?._count.id || 0
+  const counts: Record<string, number> = {
+    ALL: allStats.reduce((sum, s) => sum + s._count.id, 0),
+    ACTIVE: countOf('ACTIVE'),
+    EXPIRED: expiredCount,
+    RETURNED: countOf('RETURNED'),
+    DISCARDED: countOf('DISCARDED'),
+  }
+
+  const hrefFor = (status: string) =>
+    `/assignments?${new URLSearchParams({
+      ...(employeeQ ? { employee: employeeQ } : {}),
+      ...(dateQ ? { date: dateQ } : {}),
+      status
+    }).toString()}`
 
   return (
     <>
-      <div className="page-header" style={{ marginBottom: '1.5rem' }}>
+      <div className="page-header">
         <div>
-          <h1>Entregas e Devoluções</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            Histórico completo de entregas de EPIs e registro de devoluções com retorno ao estoque.
-          </p>
+          <h1>Entregas e baixas</h1>
+          <p className="page-sub">Entregas de EPIs, devoluções ao estoque e descartes.</p>
         </div>
-
-        <Link href="/assignments/new" className="btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-          <ClipboardCheck size={20} /> Registrar Entrega
+        <Link href="/assignments/new" className="btn-primary">
+          <ClipboardCheck size={18} /> Registrar entrega
         </Link>
       </div>
 
-      {/* Summary KPI Cards */}
-      <div className="grid-3" style={{ marginBottom: '1.5rem', gap: '1rem' }}>
-        <Link
-          href={`/assignments?${new URLSearchParams({ ...(employeeQ ? { employee: employeeQ } : {}), ...(dateQ ? { date: dateQ } : {}), status: 'ALL' }).toString()}`}
-          className="card metric-card"
-          style={{
-            padding: '1rem 1.25rem',
-            border: statusQ === 'ALL' ? '1px solid var(--accent-primary)' : '1px solid rgba(255,255,255,0.06)',
-            cursor: 'pointer',
-            transition: 'all 0.2s'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="title" style={{ fontSize: '0.78rem' }}>Total de Entregas</span>
-            <ShieldCheck size={18} style={{ color: 'var(--accent-primary)' }} />
-          </div>
-          <div className="value" style={{ fontSize: '1.75rem', margin: '0.2rem 0' }}>{totalAll}</div>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Todas as movimentações registradas</span>
-        </Link>
+      <nav className="filter-tiles" aria-label="Filtrar por status">
+        {FILTERS.map(f => (
+          <Link
+            key={f.key}
+            href={hrefFor(f.key)}
+            className={`filter-tile ${f.tone ? `tone-${f.tone}` : ''} ${statusQ === f.key ? 'is-active' : ''}`}
+            aria-current={statusQ === f.key ? 'page' : undefined}
+          >
+            <span className="filter-tile-label">{f.label}</span>
+            <b>{counts[f.key]}</b>
+            <span className="filter-tile-hint">{f.hint}</span>
+          </Link>
+        ))}
+      </nav>
 
-        <Link
-          href={`/assignments?${new URLSearchParams({ ...(employeeQ ? { employee: employeeQ } : {}), ...(dateQ ? { date: dateQ } : {}), status: 'ACTIVE' }).toString()}`}
-          className="card metric-card"
-          style={{
-            padding: '1rem 1.25rem',
-            border: statusQ === 'ACTIVE' ? '1px solid var(--accent-warning)' : '1px solid rgba(255,255,255,0.06)',
-            cursor: 'pointer',
-            transition: 'all 0.2s'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="title" style={{ fontSize: '0.78rem' }}>Ativos em Posse</span>
-            <Clock size={18} style={{ color: 'var(--accent-warning)' }} />
-          </div>
-          <div className="value" style={{ fontSize: '1.75rem', margin: '0.2rem 0', color: 'var(--accent-warning)' }}>{totalActive}</div>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>EPIs atualmente em uso com colaboradores</span>
-        </Link>
-
-        <Link
-          href={`/assignments?${new URLSearchParams({ ...(employeeQ ? { employee: employeeQ } : {}), ...(dateQ ? { date: dateQ } : {}), status: 'RETURNED' }).toString()}`}
-          className="card metric-card"
-          style={{
-            padding: '1rem 1.25rem',
-            border: statusQ === 'RETURNED' ? '1px solid var(--accent-success)' : '1px solid rgba(255,255,255,0.06)',
-            cursor: 'pointer',
-            transition: 'all 0.2s'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="title" style={{ fontSize: '0.78rem' }}>Devolvidos ao Estoque</span>
-            <RotateCcw size={18} style={{ color: 'var(--accent-success)' }} />
-          </div>
-          <div className="value" style={{ fontSize: '1.75rem', margin: '0.2rem 0', color: 'var(--accent-success)' }}>{totalReturned}</div>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Itens recolhidos ou trocados</span>
-        </Link>
-      </div>
-
-      {/* Filter Bar */}
-      <div className="card" style={{ marginBottom: '1.5rem', padding: '1rem 1.25rem' }}>
-        <form style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }} method="GET">
+      <div className="card toolbar-card">
+        <form className="toolbar" method="GET">
           <input type="hidden" name="status" value={statusQ} />
-          <div style={{ flex: '1 1 250px', position: 'relative' }}>
-            <input
-              type="text"
-              name="employee"
-              placeholder="Buscar por colaborador..."
-              defaultValue={employeeQ}
-              style={{
-                width: '100%',
-                padding: '0.55rem 0.85rem',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                background: 'rgba(255,255,255,0.03)',
-                color: 'var(--text-primary)'
-              }}
-            />
-          </div>
-          <div style={{ flex: '0 1 180px' }}>
-            <input
-              type="date"
-              name="date"
-              defaultValue={dateQ}
-              style={{
-                width: '100%',
-                padding: '0.55rem 0.85rem',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                background: 'rgba(255,255,255,0.03)',
-                color: 'var(--text-primary)'
-              }}
-            />
-          </div>
-          <button type="submit" className="btn-secondary" style={{ padding: '0.55rem 1rem' }}>
-            <Search size={16} /> Filtrar
-          </button>
+          <input type="text" name="employee" placeholder="Buscar colaborador" defaultValue={employeeQ} className="grow" aria-label="Buscar colaborador" />
+          <input type="date" name="date" defaultValue={dateQ} aria-label="Data da entrega" />
+          <button type="submit" className="btn-secondary"><Search size={16} /> Filtrar</button>
           {(employeeQ || dateQ || statusQ !== 'ALL') && (
-            <Link href="/assignments" className="btn-secondary" style={{ padding: '0.55rem 1rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              Limpar filtros
-            </Link>
+            <Link href="/assignments" className="btn-link">Limpar filtros</Link>
           )}
         </form>
       </div>
 
-      {/* Main Table */}
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="table-container" style={{ border: 'none' }}>
+      <div className="card card-flush">
+        <div className="table-container">
           <table>
             <thead>
               <tr>
-                <th>Data da Retirada</th>
+                <th>Entrega</th>
                 <th>Colaborador</th>
-                <th>EPI / Equipamento</th>
+                <th>EPI</th>
                 <th>Vencimento</th>
                 <th>Status</th>
-                <th>Motivo / Informações de Devolução</th>
-                <th style={{ textAlign: 'right' }}>Ações</th>
+                <th>Motivo / observações</th>
+                <th style={{ textAlign: 'right' }}>Baixa</th>
               </tr>
             </thead>
             <tbody>
-              {assignments.map(assignment => {
-                const isExpired = assignment.expirationDate < new Date() && assignment.status === 'ACTIVE'
-                const isReturned = assignment.status === 'RETURNED'
-
+              {assignments.map(a => {
+                const isExpired = a.status === 'ACTIVE' && a.expirationDate < now
                 return (
-                  <tr key={assignment.id}>
-                    <td style={{ fontSize: '0.875rem', whiteSpace: 'nowrap' }}>
-                      {assignment.assignedDate.toLocaleDateString('pt-BR')}
+                  <tr key={a.id} className={isExpired ? 'row-expired' : undefined}>
+                    <td className="cell-nowrap">{formatDate(a.assignedDate)}</td>
+                    <td>
+                      <Link href={`/employees/${a.employee.id}`} className="cell-strong link">{a.employee.name}</Link>
+                      <div className="cell-muted">{a.employee.department} · {a.employee.role}</div>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {assignment.employee ? (
-                          <Link href={`/employees/${assignment.employee.id}`} style={{ textDecoration: 'underline', textUnderlineOffset: '3px' }}>
-                            {assignment.employee.name}
-                          </Link>
-                        ) : (
-                          <span>Colaborador não encontrado</span>
-                        )}
-                      </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        {assignment.employee ? `${assignment.employee.department} · ${assignment.employee.role}` : '—'}
-                      </div>
+                      <div className="cell-strong">{a.equipment.description}</div>
+                      <div className="cell-muted">{a.equipment.ca ? `CA ${a.equipment.ca}` : a.equipment.type}</div>
                     </td>
+                    <td className={`cell-nowrap ${isExpired ? 'text-bad cell-strong' : ''}`}>{formatDate(a.expirationDate)}</td>
+                    <td><StatusBadge status={a.status} isExpired={isExpired} /></td>
                     <td>
-                      <div style={{ fontWeight: 500 }}>{assignment.equipment?.description || 'EPI não identificado'}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        {assignment.equipment?.ca ? `CA: ${assignment.equipment.ca}` : (assignment.equipment?.type || 'EPI')}
-                      </div>
+                      <ClosureInfo status={a.status} reason={a.returnReason} date={a.returnDate ? formatDate(a.returnDate) : null} notes={a.notes} />
                     </td>
-                    <td style={{ fontSize: '0.85rem', color: isExpired ? 'var(--accent-danger)' : 'inherit', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        {isExpired && <AlertTriangle size={14} style={{ color: 'var(--accent-danger)' }} />}
-                        {assignment.expirationDate.toLocaleDateString('pt-BR')}
-                      </div>
-                      {isExpired && (
-                        <div style={{ fontSize: '0.7rem', color: 'var(--accent-danger)', fontWeight: 600 }}>
-                          VENCIDO
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      {isReturned ? (
-                        <span
-                          className="badge"
-                          style={{
-                            background: 'rgba(52, 211, 153, 0.15)',
-                            color: 'var(--accent-success)',
-                            border: '1px solid rgba(52, 211, 153, 0.3)'
+                    <td style={{ textAlign: 'right' }}>
+                      {a.status === 'ACTIVE' ? (
+                        <AssignmentActions
+                          emphasis={isExpired ? 'discard' : undefined}
+                          target={{
+                            id: a.id,
+                            employeeName: a.employee.name,
+                            equipmentDescription: a.equipment.description,
+                            equipmentCa: a.equipment.ca,
+                            currentStock: a.equipment.currentStock,
+                            assignedDate: formatDate(a.assignedDate),
+                            expirationDate: formatDate(a.expirationDate),
+                            isExpired,
                           }}
-                        >
-                          DEVOLVIDO
-                        </span>
-                      ) : isExpired ? (
-                        <span className="badge badge-danger">ATIVO (VENCIDO)</span>
-                      ) : (
-                        <span
-                          className="badge"
-                          style={{
-                            background: 'rgba(251, 191, 36, 0.15)',
-                            color: 'var(--accent-warning)',
-                            border: '1px solid rgba(251, 191, 36, 0.3)'
-                          }}
-                        >
-                          EM USO
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {isReturned ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {assignment.returnReason || 'Devolução ao estoque'}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                            Devolvido em {assignment.returnDate ? assignment.returnDate.toLocaleDateString('pt-BR') : '-'}
-                          </div>
-                          {assignment.notes && (
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: '2px' }}>
-                              {assignment.notes}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                          {assignment.notes || '—'}
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      {assignment.status === 'ACTIVE' ? (
-                        <ReturnAssignmentModal
-                          assignmentId={assignment.id}
-                          employeeName={assignment.employee.name}
-                          equipmentDescription={assignment.equipment.description}
-                          equipmentCa={assignment.equipment.ca}
-                          currentStock={assignment.equipment.currentStock}
-                          assignedDate={assignment.assignedDate.toLocaleDateString('pt-BR')}
-                          buttonLabel="Devolver"
                         />
                       ) : (
-                        <span
-                          style={{
-                            fontSize: '0.75rem',
-                            color: 'var(--accent-success)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            background: 'rgba(52, 211, 153, 0.08)',
-                            padding: '0.25rem 0.5rem',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(52, 211, 153, 0.2)'
-                          }}
-                          title="Item já foi devolvido e reincorporado ao estoque"
-                        >
-                          <CheckCircle2 size={13} /> Retornado ao Estoque
-                        </span>
+                        <span className="cell-muted">{a.status === 'DISCARDED' ? 'Fora de uso' : 'No estoque'}</span>
                       )}
                     </td>
                   </tr>
                 )
               })}
-
               {assignments.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-secondary)' }}>
-                    Nenhuma entrega encontrada para os filtros aplicados.
-                  </td>
+                  <td colSpan={7} className="empty-cell">Nenhuma entrega com esses filtros. Limpe os filtros para ver todas.</td>
                 </tr>
               )}
             </tbody>

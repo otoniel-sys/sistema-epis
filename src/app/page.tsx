@@ -1,8 +1,9 @@
 import prisma from '@/lib/prisma'
-import { TrendingUp, ArrowDownToLine, ArrowUpFromLine, ArrowRight } from 'lucide-react'
+import { TrendingUp, ArrowRight } from 'lucide-react'
 import Link from 'next/link'
 import { GaugeChart, LineChart } from '@/components/DashboardCharts'
 import { ExpirationAlertsCard, ExpiringAssignment } from '@/components/ExpirationAlertsCard'
+import { brDateParts, brStartOfDay, brMonthRange } from '@/lib/format'
 
 export const revalidate = 0;
 
@@ -31,10 +32,11 @@ export default async function Dashboard() {
   const stockHealthPercent = equipments.length > 0 ? Math.round((healthyStockCount / equipments.length) * 100) : 0
 
   // 2. Entregas (Line - Last 30 days)
+  // Datas sempre no calendário de Brasília (o servidor da Vercel roda em UTC)
   const today = new Date()
-  const thirtyDaysAgo = new Date()
-  thirtyDaysAgo.setDate(today.getDate() - 29)
-  
+  const todayBR = brDateParts(today)
+  const thirtyDaysAgo = brStartOfDay(todayBR.year, todayBR.month, todayBR.day - 29)
+
   const recentAssignments = await prisma.assignment.findMany({
     where: {
       assignedDate: { gte: thirtyDaysAgo }
@@ -42,8 +44,7 @@ export default async function Dashboard() {
   })
 
   // 3. Movimentação do Mês Atual (Entradas vs Saídas)
-  const currentMonthStart = new Date(today.getFullYear(), today.getMonth(), 1, 0, 0, 0, 0)
-  const currentMonthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59, 999)
+  const { start: currentMonthStart, end: currentMonthEnd } = brMonthRange(todayBR.year, todayBR.month + 1)
 
   const monthEntries = await prisma.stockTransaction.findMany({
     where: {
@@ -67,33 +68,29 @@ export default async function Dashboard() {
     monthEntriesVal += e.quantity * (e.unitValue ?? e.equipment?.unitValue ?? 0)
   })
 
-  let monthExitsQty = monthAssignments.length
+  const monthExitsQty = monthAssignments.length
   let monthExitsVal = 0
   monthAssignments.forEach(a => {
     monthExitsVal += (a.equipment?.unitValue ?? 0)
   })
 
   const monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
-  const currentMonthName = monthNames[today.getMonth()]
+  const currentMonthName = monthNames[todayBR.month]
+
+  // Entregas por dia (chave = dia no calendário de Brasília)
+  const dayKey = (p: { year: number; month: number; day: number }) => `${p.year}-${p.month}-${p.day}`
+  const countsByDay = new Map<string, number>()
+  recentAssignments.forEach(a => {
+    const key = dayKey(brDateParts(a.assignedDate))
+    countsByDay.set(key, (countsByDay.get(key) ?? 0) + 1)
+  })
 
   const lineLabels: string[] = []
   const lineData: number[] = []
-  
   for (let i = 0; i < 30; i++) {
-    const d = new Date(thirtyDaysAgo)
-    d.setDate(d.getDate() + i)
-    const label = `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth()+1).toString().padStart(2, '0')}`
-    lineLabels.push(label)
-    
-    const count = recentAssignments.filter(a => {
-      return (
-        a.assignedDate.getDate() === d.getDate() &&
-        a.assignedDate.getMonth() === d.getMonth() &&
-        a.assignedDate.getFullYear() === d.getFullYear()
-      )
-    }).length
-    
-    lineData.push(count)
+    const p = brDateParts(brStartOfDay(todayBR.year, todayBR.month, todayBR.day - 29 + i))
+    lineLabels.push(`${String(p.day).padStart(2, '0')}/${String(p.month + 1).padStart(2, '0')}`)
+    lineData.push(countsByDay.get(dayKey(p)) ?? 0)
   }
 
   // 4. Top Departamentos (Bar List)
@@ -112,8 +109,8 @@ export default async function Dashboard() {
 
   const formattedExpiringAssignments: ExpiringAssignment[] = assignments.map(a => ({
     id: a.id,
-    assignedDate: a.assignedDate.toLocaleDateString('pt-BR'),
-    expirationDate: a.expirationDate.toLocaleDateString('pt-BR'),
+    assignedDate: a.assignedDate.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
+    expirationDate: a.expirationDate.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
     expirationTimestamp: a.expirationDate.getTime(),
     status: a.status,
     employee: {
@@ -284,7 +281,7 @@ export default async function Dashboard() {
         </div>
 
         <div style={{ gridColumn: 'span 12' }}>
-          <ExpirationAlertsCard assignments={formattedExpiringAssignments} />
+          <ExpirationAlertsCard assignments={formattedExpiringAssignments} nowTimestamp={today.getTime()} />
         </div>
 
       </div>

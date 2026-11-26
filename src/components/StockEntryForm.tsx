@@ -27,7 +27,8 @@ export function StockEntryForm({ equipments, selectedEquipmentId }: Props) {
   const [unitValue, setUnitValue] = useState<number | ''>(
     selectedEquipment ? selectedEquipment.unitValue : ''
   )
-  const todayStr = new Date().toISOString().split('T')[0]
+  // en-CA formata como AAAA-MM-DD; toISOString() usaria UTC e marcaria "amanhã" após 21h
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
   const [date, setDate] = useState(todayStr)
 
   const handleEquipmentChange = (id: string) => {

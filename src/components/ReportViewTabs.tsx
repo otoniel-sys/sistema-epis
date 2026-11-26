@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Package, ArrowDownToLine, ArrowUpFromLine, Search } from 'lucide-react'
 import { DeleteTransactionButton } from './DeleteTransactionButton'
+import { StatusBadge } from './StatusBadge'
 
 export interface EpiSummaryItem {
   id: string
@@ -185,7 +186,7 @@ export function ReportViewTabs({ epiSummaries, entries, exits, monthName, year }
                     <tr
                       key={item.id}
                       style={{
-                        background: hasMovement ? 'rgba(139, 92, 246, 0.03)' : undefined
+                        background: hasMovement ? 'rgba(245, 196, 0, 0.03)' : undefined
                       }}
                     >
                       <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{item.description}</td>
@@ -260,9 +261,9 @@ export function ReportViewTabs({ epiSummaries, entries, exits, monthName, year }
                           <span
                             className="badge"
                             style={{
-                              background: 'rgba(139, 92, 246, 0.18)',
+                              background: 'rgba(245, 196, 0, 0.18)',
                               color: 'var(--accent-primary)',
-                              border: '1px solid rgba(139, 92, 246, 0.3)',
+                              border: '1px solid rgba(245, 196, 0, 0.3)',
                               fontSize: '10.5px',
                               padding: '2px 6px'
                             }}
@@ -283,7 +284,9 @@ export function ReportViewTabs({ epiSummaries, entries, exits, monthName, year }
                       {formatCurrency(entry.totalValue)}
                     </td>
                     <td style={{ textAlign: 'center' }}>
-                      <DeleteTransactionButton id={entry.id} />
+                      {entry.type === 'ENTRADA'
+                        ? <DeleteTransactionButton id={entry.id} />
+                        : <span className="cell-muted" title="Para desfazer uma devolução, registre uma nova entrega ao colaborador">—</span>}
                     </td>
                   </tr>
                 ))}
@@ -334,13 +337,11 @@ export function ReportViewTabs({ epiSummaries, entries, exits, monthName, year }
                     </td>
                     <td style={{ fontSize: '12.5px', color: 'var(--ink-2)' }}>{exit.expirationDate}</td>
                     <td>
-                      <span className={`badge ${exit.status === 'ACTIVE' ? 'badge-warning' : 'badge-success'}`}>
-                        {exit.status === 'ACTIVE' ? 'ATIVO' : 'DEVOLVIDO'}
-                      </span>
-                      {exit.status === 'RETURNED' && (
+                      <StatusBadge status={exit.status} />
+                      {exit.status !== 'ACTIVE' && (
                         <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '4px', lineHeight: 1.3 }}>
                           {exit.returnReason && <div style={{ fontWeight: 500, color: 'var(--ink-2)' }}>{exit.returnReason}</div>}
-                          {exit.returnDate && <div>Devolvido em {exit.returnDate}</div>}
+                          {exit.returnDate && <div>{exit.status === 'DISCARDED' ? 'Descartado' : 'Devolvido'} em {exit.returnDate}</div>}
                         </div>
                       )}
                     </td>

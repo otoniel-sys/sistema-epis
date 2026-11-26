@@ -1,9 +1,11 @@
 import prisma from '@/lib/prisma'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, Trash2, CheckCircle2 } from 'lucide-react'
+import { ArrowLeft, Trash2, ClipboardCheck } from 'lucide-react'
 import { deleteEmployee } from '@/app/actions'
-import { ReturnAssignmentModal } from '@/components/ReturnAssignmentModal'
+import { AssignmentActions } from '@/components/AssignmentActions'
+import { StatusBadge, ClosureInfo } from '@/components/StatusBadge'
+import { formatDate, daysUntil } from '@/lib/format'
 
 export const revalidate = 0;
 
@@ -22,166 +24,167 @@ export default async function EmployeeProfilePage({ params }: { params: Promise<
 
   if (!employee) notFound()
 
-  const activeCount = employee.assignments.filter(a => a.status === 'ACTIVE').length
+  const now = new Date().getTime()
+  const active = employee.assignments.filter(a => a.status === 'ACTIVE')
+  const history = employee.assignments.filter(a => a.status !== 'ACTIVE')
+  const expiredCount = active.filter(a => a.expirationDate.getTime() < now).length
+  const dueSoonCount = active.filter(a => {
+    const d = daysUntil(a.expirationDate.getTime(), now)
+    return d >= 0 && d <= 30
+  }).length
+  const discardedCount = history.filter(a => a.status === 'DISCARDED').length
+
+  // EPIs em uso: vencidos primeiro, depois os que vencem antes
+  active.sort((a, b) => a.expirationDate.getTime() - b.expirationDate.getTime())
+
+  const initials = employee.name.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase()
 
   return (
     <>
       <div className="page-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <Link href="/employees" className="btn-secondary" style={{ padding: '0.5rem' }}>
-            <ArrowLeft size={20} />
+        <div className="profile-head">
+          <Link href="/employees" className="icon-btn icon-btn-boxed" aria-label="Voltar para colaboradores">
+            <ArrowLeft size={18} />
           </Link>
+          <div className="avatar" aria-hidden>{initials}</div>
           <div>
-            <h1 style={{ margin: 0 }}>Perfil: {employee.name}</h1>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: '2px 0 0 0' }}>
-              {employee.department} · {employee.role}
-            </p>
+            <h1>{employee.name}</h1>
+            <p className="page-sub">{employee.role} · {employee.department}</p>
           </div>
         </div>
-        
-        <form action={async () => {
-          'use server';
-          await deleteEmployee(employee.id);
-        }}>
-          <button type="submit" className="btn-secondary" style={{ color: 'var(--accent-danger)', borderColor: 'var(--accent-danger)' }} disabled={activeCount > 0} title={activeCount > 0 ? 'Não é possível excluir colaborador com EPIs ativos' : 'Excluir Colaborador'}>
-            <Trash2 size={20} /> Excluir Colaborador
-          </button>
-        </form>
+
+        <div className="header-actions">
+          <Link href={`/assignments/new?employee=${employee.id}`} className="btn-primary">
+            <ClipboardCheck size={18} /> Entregar EPI
+          </Link>
+          <form action={async () => {
+            'use server';
+            await deleteEmployee(employee.id);
+          }}>
+            <button
+              type="submit"
+              className="btn-secondary btn-ghost-danger"
+              disabled={active.length > 0}
+              title={active.length > 0 ? 'Dê baixa (devolver ou descartar) nos EPIs em uso antes de excluir' : 'Excluir colaborador'}
+            >
+              <Trash2 size={18} /> Excluir
+            </button>
+          </form>
+        </div>
       </div>
 
-      <div className="card">
-        <h3>Informações do Colaborador</h3>
-        <p><strong>Cargo:</strong> {employee.role}</p>
-        <p><strong>Setor:</strong> {employee.department}</p>
-        <p><strong>EPIs Ativos em Uso:</strong> {activeCount}</p>
-        
-        {activeCount > 0 && (
-          <div style={{ marginTop: '1rem', padding: '0.75rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: 'var(--accent-danger)', borderRadius: '0.5rem', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
-            <strong>Atenção:</strong> Este colaborador possui {activeCount} EPI(s) ativo(s). Você precisa dar baixa/devolver os EPIs abaixo para retorná-los ao estoque antes de poder excluir o colaborador.
-          </div>
-        )}
+      <div className="stat-row">
+        <div className="stat"><span>EPIs em uso</span><b>{active.length}</b></div>
+        <div className={`stat ${expiredCount > 0 ? 'stat-bad' : ''}`}><span>Vencidos</span><b>{expiredCount}</b></div>
+        <div className={`stat ${dueSoonCount > 0 ? 'stat-warn' : ''}`}><span>Vencem em 30 dias</span><b>{dueSoonCount}</b></div>
+        <div className="stat"><span>Descartados (histórico)</span><b>{discardedCount}</b></div>
       </div>
 
-      <div className="card" style={{ marginTop: '1rem', padding: 0 }}>
-        <h3 style={{ padding: '1.5rem 1.5rem 0.5rem' }}>Histórico de EPIs</h3>
-        <div className="table-container" style={{ border: 'none' }}>
+      {expiredCount > 0 && (
+        <div className="hazard-note">
+          <strong>{expiredCount === 1 ? '1 EPI vencido' : `${expiredCount} EPIs vencidos`} com este colaborador.</strong>{' '}
+          Use <em>Descartar</em> para tirar de uso. Marque &ldquo;Entregar um novo&rdquo; para registrar a troca no mesmo passo.
+        </div>
+      )}
+
+      <section className="card card-flush" style={{ marginTop: '1.25rem' }}>
+        <h2 className="card-title">EPIs em uso</h2>
+        <div className="table-container">
           <table>
             <thead>
               <tr>
-                <th>EPI / Descrição</th>
-                <th>Data de Entrega</th>
+                <th>EPI</th>
+                <th>Entrega</th>
                 <th>Vencimento</th>
                 <th>Status</th>
-                <th>Motivo / Histórico</th>
-                <th style={{ textAlign: 'right' }}>Ações</th>
+                <th>Observações</th>
+                <th style={{ textAlign: 'right' }}>Baixa</th>
               </tr>
             </thead>
             <tbody>
-              {employee.assignments.map(assignment => {
-                const isExpired = assignment.expirationDate < new Date() && assignment.status === 'ACTIVE'
-                const isReturned = assignment.status === 'RETURNED'
-
+              {active.map(a => {
+                const days = daysUntil(a.expirationDate.getTime(), now)
+                const isExpired = a.expirationDate.getTime() < now
                 return (
-                  <tr key={assignment.id}>
+                  <tr key={a.id} className={isExpired ? 'row-expired' : undefined}>
                     <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {assignment.equipment.description}
+                      <div className="cell-strong">{a.equipment.description}</div>
+                      <div className="cell-muted">{a.equipment.ca ? `CA ${a.equipment.ca}` : a.equipment.type}</div>
+                    </td>
+                    <td className="cell-nowrap">{formatDate(a.assignedDate)}</td>
+                    <td className="cell-nowrap">
+                      <div className={isExpired ? 'text-bad cell-strong' : undefined}>{formatDate(a.expirationDate)}</div>
+                      <div className={`cell-muted ${isExpired ? 'text-bad' : days <= 30 ? 'text-warn' : ''}`}>
+                        {isExpired ? (days >= 0 ? 'venceu hoje' : `vencido há ${Math.abs(days)} ${Math.abs(days) === 1 ? 'dia' : 'dias'}`) : days === 0 ? 'vence hoje' : `faltam ${days} dias`}
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        {assignment.equipment.ca ? `CA: ${assignment.equipment.ca}` : assignment.equipment.type}
-                      </div>
                     </td>
-                    <td style={{ fontSize: '0.85rem' }}>{assignment.assignedDate.toLocaleDateString('pt-BR')}</td>
-                    <td style={{ fontSize: '0.85rem', color: isExpired ? 'var(--accent-danger)' : 'inherit' }}>
-                      {assignment.expirationDate.toLocaleDateString('pt-BR')}
-                      {isExpired && (
-                        <span style={{ display: 'block', fontSize: '0.7rem', color: 'var(--accent-danger)', fontWeight: 600 }}>
-                          VENCIDO
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {isReturned ? (
-                        <span
-                          className="badge"
-                          style={{
-                            background: 'rgba(52, 211, 153, 0.15)',
-                            color: 'var(--accent-success)',
-                            border: '1px solid rgba(52, 211, 153, 0.3)'
-                          }}
-                        >
-                          DEVOLVIDO
-                        </span>
-                      ) : (
-                        <span className={`badge ${isExpired ? 'badge-danger' : 'badge-warning'}`}>
-                          {isExpired ? 'VENCIDO' : 'ATIVO'}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {isReturned ? (
-                        <div style={{ fontSize: '0.82rem' }}>
-                          <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {assignment.returnReason || 'Devolvido ao estoque'}
-                          </span>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            Devolvido em {assignment.returnDate ? assignment.returnDate.toLocaleDateString('pt-BR') : '-'}
-                          </div>
-                          {assignment.notes && (
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: '2px' }}>
-                              {assignment.notes}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                          {assignment.notes || '—'}
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      {assignment.status === 'ACTIVE' ? (
-                        <ReturnAssignmentModal
-                          assignmentId={assignment.id}
-                          employeeName={employee.name}
-                          equipmentDescription={assignment.equipment.description}
-                          equipmentCa={assignment.equipment.ca}
-                          currentStock={assignment.equipment.currentStock}
-                          assignedDate={assignment.assignedDate.toLocaleDateString('pt-BR')}
-                          buttonLabel="Devolver / Baixa"
-                        />
-                      ) : (
-                        <span
-                          style={{
-                            fontSize: '0.75rem',
-                            color: 'var(--accent-success)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            background: 'rgba(52, 211, 153, 0.08)',
-                            padding: '0.25rem 0.5rem',
-                            borderRadius: '6px',
-                            border: '1px solid rgba(52, 211, 153, 0.2)'
-                          }}
-                        >
-                          <CheckCircle2 size={13} /> No Estoque
-                        </span>
-                      )}
+                    <td><StatusBadge status={a.status} isExpired={isExpired} /></td>
+                    <td><span className="cell-muted">{a.notes || '—'}</span></td>
+                    <td style={{ textAlign: 'right' }}>
+                      <AssignmentActions
+                        emphasis={isExpired ? 'discard' : undefined}
+                        target={{
+                          id: a.id,
+                          employeeName: employee.name,
+                          equipmentDescription: a.equipment.description,
+                          equipmentCa: a.equipment.ca,
+                          currentStock: a.equipment.currentStock,
+                          assignedDate: formatDate(a.assignedDate),
+                          expirationDate: formatDate(a.expirationDate),
+                          isExpired,
+                        }}
+                      />
                     </td>
                   </tr>
                 )
               })}
-              {employee.assignments.length === 0 && (
+              {active.length === 0 && (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
-                    Nenhum EPI registrado para este colaborador.
-                  </td>
+                  <td colSpan={6} className="empty-cell">Nenhum EPI em uso. Use &ldquo;Entregar EPI&rdquo; para registrar uma entrega.</td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
+
+      <section className="card card-flush" style={{ marginTop: '1.25rem' }}>
+        <h2 className="card-title">Histórico de baixas</h2>
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>EPI</th>
+                <th>Entrega</th>
+                <th>Vencimento</th>
+                <th>Status</th>
+                <th>Motivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map(a => (
+                <tr key={a.id}>
+                  <td>
+                    <div className="cell-strong">{a.equipment.description}</div>
+                    <div className="cell-muted">{a.equipment.ca ? `CA ${a.equipment.ca}` : a.equipment.type}</div>
+                  </td>
+                  <td className="cell-nowrap">{formatDate(a.assignedDate)}</td>
+                  <td className="cell-nowrap">{formatDate(a.expirationDate)}</td>
+                  <td><StatusBadge status={a.status} /></td>
+                  <td>
+                    <ClosureInfo status={a.status} reason={a.returnReason} date={a.returnDate ? formatDate(a.returnDate) : null} notes={a.notes} />
+                  </td>
+                </tr>
+              ))}
+              {history.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="empty-cell">Nenhuma devolução ou descarte registrado.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </>
   )
 }

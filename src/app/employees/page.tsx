@@ -7,66 +7,85 @@ export const revalidate = 0;
 export default async function EmployeesPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const resolvedParams = await searchParams;
   const q = resolvedParams.q || '';
+  const now = new Date()
 
   const employees = await prisma.employee.findMany({
     where: q ? { name: { contains: q, mode: 'insensitive' }, isActive: true } : { isActive: true },
     orderBy: { name: 'asc' },
     include: {
       assignments: {
-        where: { status: 'ACTIVE' }
+        where: { status: 'ACTIVE' },
+        select: { expirationDate: true }
       }
     }
   })
 
+  const rows = employees.map(emp => ({
+    ...emp,
+    activeCount: emp.assignments.length,
+    expiredCount: emp.assignments.filter(a => a.expirationDate < now).length,
+  }))
+  const withExpired = rows.filter(r => r.expiredCount > 0).length
+
   return (
     <>
       <div className="page-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', width: '100%', justifyContent: 'space-between' }}>
+        <div>
           <h1>Colaboradores</h1>
-          
-          <form style={{ display: 'flex', gap: '0.5rem', flex: 1, maxWidth: '400px' }} method="GET">
-            <input type="text" name="q" placeholder="Buscar por nome..." defaultValue={q} style={{ flex: 1, padding: '0.5rem', borderRadius: '0.25rem', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-primary)' }} />
-            <button type="submit" className="btn-secondary" style={{ padding: '0.5rem' }}>
-              <Search size={20} />
-            </button>
-          </form>
+          <p className="page-sub">
+            {rows.length} {rows.length === 1 ? 'colaborador ativo' : 'colaboradores ativos'}
+            {withExpired > 0 && <> · <span className="text-bad">{withExpired} com EPI vencido</span></>}
+          </p>
+        </div>
 
+        <div className="header-actions">
+          <form className="toolbar" method="GET">
+            <input type="search" name="q" placeholder="Buscar por nome" defaultValue={q} aria-label="Buscar colaborador" />
+            <button type="submit" className="btn-secondary" aria-label="Buscar"><Search size={18} /></button>
+          </form>
           <Link href="/employees/new" className="btn-primary">
-            <Plus size={20} /> Novo Colaborador
+            <Plus size={18} /> Novo colaborador
           </Link>
         </div>
       </div>
 
-      <div className="card" style={{ padding: 0 }}>
-        <div className="table-container" style={{ border: 'none' }}>
+      <div className="card card-flush">
+        <div className="table-container">
           <table>
             <thead>
               <tr>
                 <th>Nome</th>
                 <th>Cargo</th>
                 <th>Setor</th>
-                <th>EPIs Ativos</th>
-                <th>Ações</th>
+                <th>EPIs em uso</th>
+                <th>Vencidos</th>
+                <th style={{ textAlign: 'right' }}>Perfil</th>
               </tr>
             </thead>
             <tbody>
-              {employees.map(emp => (
-                <tr key={emp.id}>
-                  <td style={{ fontWeight: 500 }}>{emp.name}</td>
+              {rows.map(emp => (
+                <tr key={emp.id} className={emp.expiredCount > 0 ? 'row-expired' : undefined}>
+                  <td><Link href={`/employees/${emp.id}`} className="cell-strong link">{emp.name}</Link></td>
                   <td>{emp.role}</td>
                   <td>{emp.department}</td>
+                  <td>{emp.activeCount}</td>
                   <td>
-                    <span className="badge badge-success">
-                      {emp.assignments.length} EPIs
-                    </span>
+                    {emp.expiredCount > 0
+                      ? <span className="badge badge-danger">{emp.expiredCount} {emp.expiredCount === 1 ? 'vencido' : 'vencidos'}</span>
+                      : <span className="cell-muted">—</span>}
                   </td>
-                  <td>
-                    <Link href={`/employees/${emp.id}`} className="btn-secondary" style={{ padding: '0.25rem 0.75rem', fontSize: '0.875rem', display: 'inline-block' }}>
-                      Ver Perfil
-                    </Link>
+                  <td style={{ textAlign: 'right' }}>
+                    <Link href={`/employees/${emp.id}`} className="action-btn">Ver perfil</Link>
                   </td>
                 </tr>
               ))}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="empty-cell">
+                    {q ? `Nenhum colaborador encontrado para "${q}".` : 'Nenhum colaborador cadastrado. Use "Novo colaborador" para começar.'}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
