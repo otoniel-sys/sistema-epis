@@ -20,7 +20,7 @@ export function Sidebar() {
       <div className="sidebar-header">
         <span className="brand-mark" aria-hidden><HardHat size={20} /></span>
         <span className="brand-text">
-          <b>Dissobel</b>
+          <b>SafeGuard EPI</b>
           <span>Controle de EPIs</span>
         </span>
       </div>
@@ -41,7 +41,7 @@ export function Sidebar() {
         })}
       </nav>
       <div className="sidebar-foot">
-        Desenvolvido por <b>TI Dissobel</b>
+        Desenvolvido por <b>Otoniel Silva</b>
       </div>
     </aside>
   )

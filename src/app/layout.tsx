@@ -19,8 +19,8 @@ const barlowCondensed = Barlow_Condensed({
 })
 
 export const metadata: Metadata = {
-  title: 'Dissobel - Controle de EPIs',
-  description: 'Sistema de gestão de estoque e entrega de EPIs',
+  title: 'SafeGuard EPI - Gestão e Controle de EPIs',
+  description: 'Sistema completo de gestão de estoque, controle de entregas, auditoria de movimentações e alertas de vencimento de EPIs e Uniformes (NR-6).',
 }
 
 export default function RootLayout({
