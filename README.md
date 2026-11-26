@@ -217,10 +217,10 @@ sistema-epis/
 
 ## 👨‍💻 Autor
 
-Desenvolvido por **Otoniel Silva**.
+Desenvolvido por **Otoniel Fraga**.
 
 - **GitHub**: [@otoniel-sys](https://github.com/otoniel-sys)
-- **LinkedIn**: [Otoniel Silva](https://linkedin.com) *(atualize com o link do seu perfil)*
+- **LinkedIn**: [Otoniel Fraga](https://linkedin.com) *(atualize com o link do seu perfil)*
 - **Email**: otonielsbf@gmail.com
 
 ---

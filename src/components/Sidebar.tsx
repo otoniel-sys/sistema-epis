@@ -41,7 +41,7 @@ export function Sidebar() {
         })}
       </nav>
       <div className="sidebar-foot">
-        Desenvolvido por <b>Otoniel Silva</b>
+        Desenvolvido por <b>Otoniel Fraga</b>
       </div>
     </aside>
   )
